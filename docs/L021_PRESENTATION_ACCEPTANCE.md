@@ -36,15 +36,21 @@ chmod 700 "$work_root"
 python3 scripts/acceptance/l021_presentation_acceptance.py \
   --work-root "$work_root/run" \
   --expected-sha256 <installed-executable-sha256> \
+  --package-archive <absolute-reviewed-package-path> \
+  --expected-package-sha256 <reviewed-package-sha256> \
   --expected-package-version <exact-package-version> \
   --output "$work_root/run/audit.json"
 ```
 
 The harness requires `hyprctl`, Omarchy, pacman, qpdf, Poppler, Weston, and
 `weston-screenshooter`. It writes a path-redacted 0600 JSON audit, keeps the private
-PNG outside the repository, caps the PDF at 32 KiB, the PNG at 8 MiB, application
-and compositor diagnostics at 64 KiB, and AT-SPI traversal at 512 nodes. qpdf and
-Poppler validate the fixture before ZenPDF opens it. The fixture is view-only, so
+PNG outside the repository, caps the reviewed package at 64 MiB, the PDF at 32 KiB,
+the PNG at 8 MiB, application and compositor diagnostics and package manifests at
+64 KiB, and AT-SPI traversal at 512 nodes. It verifies the reviewed package hash,
+requires the installed member names, types, modes, sizes, bytes, and link targets to
+match that archive, and completely decodes the screenshot with PNG chunk, CRC,
+termination, dimensions, and bounded image-data checks. qpdf and Poppler validate
+the fixture before ZenPDF opens it. The fixture is view-only, so
 dirty state, undo/redo, save/save-as, crash recovery, encrypted/restricted inputs,
 and hostile parser resource limits belong to their respective matrix rows rather
 than L021.

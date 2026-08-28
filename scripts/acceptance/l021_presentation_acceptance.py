@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -11,7 +12,9 @@ import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import time
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +23,7 @@ import l004_wayland_acceptance as support
 
 FIXTURE_SENTINELS = ("ZenPDF presentation page one", "ZenPDF presentation page two")
 MAX_FIXTURE_BYTES = 32 * 1024
+MAX_PACKAGE_BYTES = 64 * 1024 * 1024
 MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
 WINDOWED_SIZE = (900, 620)
 
@@ -145,14 +149,151 @@ def png_record(path: Path) -> dict[str, Any]:
     data = path.read_bytes()
     support.check(len(data) <= MAX_SCREENSHOT_BYTES, "nested screenshot exceeded 8 MiB")
     support.check(data[:8] == b"\x89PNG\r\n\x1a\n", "nested screenshot is not PNG")
-    support.check(data[12:16] == b"IHDR", "nested screenshot has no IHDR")
-    width, height = struct.unpack(">II", data[16:24])
+    offset = 8
+    chunks: list[tuple[bytes, bytes]] = []
+    while offset < len(data):
+        support.check(offset + 12 <= len(data), "nested screenshot has a truncated PNG chunk")
+        length = struct.unpack(">I", data[offset:offset + 4])[0]
+        support.check(length <= MAX_SCREENSHOT_BYTES, "nested screenshot PNG chunk is oversized")
+        end = offset + 12 + length
+        support.check(end <= len(data), "nested screenshot has a truncated PNG payload")
+        kind = data[offset + 4:offset + 8]
+        payload = data[offset + 8:offset + 8 + length]
+        expected_crc = struct.unpack(">I", data[offset + 8 + length:end])[0]
+        actual_crc = zlib.crc32(kind + payload) & 0xFFFFFFFF
+        support.check(actual_crc == expected_crc, "nested screenshot PNG CRC failed")
+        chunks.append((kind, payload))
+        offset = end
+        if kind == b"IEND":
+            break
+    support.check(offset == len(data), "nested screenshot has data after PNG IEND")
+    support.check(chunks and chunks[0][0] == b"IHDR", "nested screenshot has no leading IHDR")
+    support.check(len(chunks[0][1]) == 13, "nested screenshot has an invalid IHDR")
+    support.check(chunks[-1] == (b"IEND", b""), "nested screenshot has no terminal IEND")
+    width, height, bit_depth, color_type, compression, filtering, interlace = struct.unpack(
+        ">IIBBBBB", chunks[0][1]
+    )
     support.check((width, height) == support.NESTED_SIZE, "nested screenshot has wrong dimensions")
+    support.check(
+        (bit_depth, color_type, compression, filtering, interlace) in {
+            (8, 2, 0, 0, 0),
+            (8, 6, 0, 0, 0),
+        },
+        "nested screenshot uses an unsupported PNG encoding",
+    )
+    compressed = b"".join(payload for kind, payload in chunks if kind == b"IDAT")
+    support.check(bool(compressed), "nested screenshot has no PNG image data")
+    channels = 3 if color_type == 2 else 4
+    expected_bytes = height * (1 + width * channels)
+    decoder = zlib.decompressobj()
+    pixels = decoder.decompress(compressed, expected_bytes + 1)
+    support.check(len(pixels) <= expected_bytes, "nested screenshot decoded beyond its dimensions")
+    support.check(not decoder.unconsumed_tail, "nested screenshot PNG stream exceeds its dimensions")
+    pixels += decoder.flush(expected_bytes + 1 - len(pixels))
+    support.check(decoder.eof and not decoder.unused_data, "nested screenshot PNG stream is incomplete")
+    support.check(len(pixels) == expected_bytes, "nested screenshot has wrong decoded byte count")
+    stride = 1 + width * channels
+    support.check(
+        all(pixels[row * stride] <= 4 for row in range(height)),
+        "nested screenshot has an invalid PNG row filter",
+    )
     return {
         "bytes": len(data),
         "width": width,
         "height": height,
         "sha256": support.sha256(path),
+    }
+
+
+def package_payload_members(members: list[str]) -> list[str]:
+    payload = []
+    for member in members:
+        normalized = member.removesuffix("/")
+        if not normalized or normalized in {".BUILDINFO", ".MTREE", ".PKGINFO"}:
+            continue
+        path = Path(normalized)
+        support.check(
+            not path.is_absolute() and ".." not in path.parts and path.parts[0] == "usr",
+            "package manifest contains an unsafe payload path",
+        )
+        payload.append(normalized)
+    support.check(len(payload) == len(set(payload)), "package manifest contains duplicate payload paths")
+    return payload
+
+
+def package_record(archive: Path, expected_sha256: str) -> dict[str, Any]:
+    value = archive.lstat()
+    support.check(stat.S_ISREG(value.st_mode), "reviewed package archive is not regular")
+    support.check(value.st_size <= MAX_PACKAGE_BYTES, "reviewed package archive exceeded 64 MiB")
+    support.check(support.sha256(archive) == expected_sha256, "reviewed package archive hash mismatch")
+    with tarfile.open(archive, "r:*") as package:
+        members = package.getmembers()
+        encoded_names = "\n".join(member.name for member in members).encode("utf-8")
+        support.check(len(encoded_names) <= support.MAX_CAPTURE_BYTES, "package manifest exceeded 64 KiB")
+        payload = package_payload_members([member.name for member in members])
+        payload_members = {
+            member.name.removesuffix("/"): member
+            for member in members
+            if member.name.removesuffix("/") in payload
+        }
+        support.check(len(payload_members) == len(payload), "package payload metadata is ambiguous")
+        support.check(
+            sum(member.size for member in payload_members.values()) <= MAX_PACKAGE_BYTES,
+            "reviewed package payload exceeded 64 MiB",
+        )
+    installed_lines = support.command(["pacman", "-Qlq", "zenpdf-git"]).stdout
+    support.check(len(installed_lines) <= support.MAX_CAPTURE_BYTES, "installed manifest exceeded 64 KiB")
+    installed_members = {
+        line.decode("utf-8", "strict").removeprefix("/").removesuffix("/")
+        for line in installed_lines.splitlines()
+    }
+    support.check(set(payload) == installed_members, "installed files do not match reviewed package manifest")
+
+    records: dict[str, dict[str, Any]] = {}
+    with tarfile.open(archive, "r:*") as package:
+        for member in sorted(payload):
+            archived = package.getmember(member)
+            installed_path = Path("/") / member
+            installed_value = installed_path.lstat()
+            archived_type = (
+                stat.S_IFREG if archived.isfile() else
+                stat.S_IFDIR if archived.isdir() else
+                stat.S_IFLNK if archived.issym() else 0
+            )
+            support.check(archived_type != 0, f"unsupported package payload type for {member}")
+            support.check(
+                archived_type == stat.S_IFMT(installed_value.st_mode),
+                f"installed payload type differs for {member}",
+            )
+            support.check(
+                archived.mode == stat.S_IMODE(installed_value.st_mode),
+                f"installed payload mode differs for {member}",
+            )
+            record: dict[str, Any] = {"mode": f"{stat.S_IMODE(installed_value.st_mode):04o}"}
+            if archived.isfile():
+                support.check(archived.size == installed_value.st_size, f"installed size differs for {member}")
+                extracted = package.extractfile(archived)
+                support.check(extracted is not None, f"package payload is unreadable for {member}")
+                digest = hashlib.sha256()
+                extracted_bytes = 0
+                for chunk in iter(lambda: extracted.read(1024 * 1024), b""):
+                    extracted_bytes += len(chunk)
+                    support.check(extracted_bytes <= archived.size, f"package payload expanded for {member}")
+                    digest.update(chunk)
+                support.check(extracted_bytes == archived.size, f"package payload truncated for {member}")
+                archived_hash = digest.hexdigest()
+                support.check(archived_hash == support.sha256(installed_path), f"installed bytes differ for {member}")
+                record.update({"bytes": archived.size, "sha256": archived_hash})
+            elif archived.issym():
+                target = archived.linkname
+                support.check(target == os.readlink(installed_path), f"installed link differs for {member}")
+                record["target_sha256"] = hashlib.sha256(target.encode()).hexdigest()
+            records[f"/{member}"] = record
+    return {
+        "archive_bytes": value.st_size,
+        "archive_sha256": expected_sha256,
+        "payload_entries": len(payload),
+        "payload": records,
     }
 
 
@@ -257,6 +398,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-root", required=True)
     parser.add_argument("--expected-sha256", required=True)
+    parser.add_argument("--package-archive", required=True)
+    parser.add_argument("--expected-package-sha256", required=True)
     parser.add_argument("--expected-package-version", required=True)
     parser.add_argument("--output", required=True)
     arguments = parser.parse_args()
@@ -271,6 +414,13 @@ def main() -> int:
     executable = Path("/usr/bin/zenpdf")
     support.check(executable.is_file(), "installed /usr/bin/zenpdf is required")
     support.check(support.sha256(executable) == arguments.expected_sha256, "executable hash mismatch")
+    package_archive = Path(arguments.package_archive)
+    support.check(package_archive.is_absolute(), "reviewed package archive path must be absolute")
+    support.check(
+        len(arguments.expected_package_sha256) == 64 and
+        all(character in "0123456789abcdef" for character in arguments.expected_package_sha256),
+        "expected package SHA-256 is invalid",
+    )
     installed = support.command(["pacman", "-Q", "zenpdf-git"]).stdout.decode().strip()
     support.check(
         installed == f"zenpdf-git {arguments.expected_package_version}",
@@ -296,6 +446,7 @@ def main() -> int:
             "version": arguments.expected_package_version,
             "executable_sha256": arguments.expected_sha256,
             "integrity": "12 files, 0 altered",
+            "reviewed_archive": package_record(package_archive, arguments.expected_package_sha256),
         },
         "platform": {
             "session": "wayland",

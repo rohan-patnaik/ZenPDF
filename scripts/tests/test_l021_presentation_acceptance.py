@@ -4,9 +4,11 @@ import hashlib
 import importlib.util
 import json
 import stat
+import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -21,6 +23,20 @@ SPEC = importlib.util.spec_from_file_location(
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
+
+
+def png_bytes(width: int = 1280, height: int = 720) -> bytes:
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + kind
+            + payload
+            + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    pixels = b"".join(b"\0" + b"\xff\xff\xff" * width for _ in range(height))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
 
 
 class L021PresentationAcceptanceTest(unittest.TestCase):
@@ -59,24 +75,37 @@ class L021PresentationAcceptanceTest(unittest.TestCase):
         self.assertEqual([call[0] for call in calls], ["qpdf", "pdfinfo", "pdftotext"])
 
     def test_png_record_requires_exact_nested_dimensions(self) -> None:
-        header = (
-            b"\x89PNG\r\n\x1a\n"
-            + b"\x00\x00\x00\x0dIHDR"
-            + (1280).to_bytes(4, "big")
-            + (720).to_bytes(4, "big")
-            + b"\x08\x02\x00\x00\x00"
-        )
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "shot.png"
-            path.write_bytes(header)
+            path.write_bytes(png_bytes())
             record = MODULE.png_record(path)
             self.assertEqual((record["width"], record["height"]), (1280, 720))
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-            wrong = bytearray(header)
-            wrong[19] = 1
-            path.write_bytes(wrong)
+            path.write_bytes(png_bytes(width=1279))
             with self.assertRaisesRegex(AssertionError, "wrong dimensions"):
                 MODULE.png_record(path)
+
+    def test_png_record_rejects_truncated_and_bad_crc_data(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "shot.png"
+            payload = png_bytes()
+            path.write_bytes(payload[:-1])
+            with self.assertRaisesRegex(AssertionError, "truncated|IEND"):
+                MODULE.png_record(path)
+            corrupted = bytearray(payload)
+            corrupted[-5] ^= 1
+            path.write_bytes(corrupted)
+            with self.assertRaisesRegex(AssertionError, "CRC"):
+                MODULE.png_record(path)
+
+    def test_package_manifest_rejects_unsafe_or_duplicate_payload(self) -> None:
+        self.assertEqual(
+            MODULE.package_payload_members([".PKGINFO", "usr/", "usr/bin/", "usr/bin/zenpdf"]),
+            ["usr", "usr/bin", "usr/bin/zenpdf"],
+        )
+        for members in (["../escape"], ["etc/passwd"], ["usr/bin/zenpdf", "usr/bin/zenpdf"]):
+            with self.subTest(members=members), self.assertRaises(AssertionError):
+                MODULE.package_payload_members(members)
 
     def test_nested_window_rejects_inexact_initial_dimensions(self) -> None:
         frame = {"x": 0, "y": 0, "width": 900, "height": 620, "showing": True, "visible": True}

@@ -49,6 +49,7 @@ private slots:
     void preferenceSaveFailureRequiresExplicitDiscard();
     void preferenceSaveFailureExposesSemanticActions();
     void presentationModeExitsWithEscape();
+    void presentationModeSurvivesDelayedConfigureAndRapidReentry();
     void presentationModeRestoresMaximizedState();
     void organizerRunsThroughSchedulerAndOpensCleanTab();
     void organizerCancellationUsesSchedulerToken();
@@ -442,6 +443,43 @@ void MainWindowTest::presentationModeExitsWithEscape() {
     QVERIFY(!window.exitPresentationShortcut_->isEnabled());
     QVERIFY(window.menuBar()->isVisible());
     QTRY_COMPARE(window.size(), initialSize);
+}
+
+void MainWindowTest::presentationModeSurvivesDelayedConfigureAndRapidReentry() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    LocalState state(directory.filePath(QStringLiteral("state.sqlite")));
+    QVERIFY(state.initialize());
+    Preferences preferences(directory.filePath(QStringLiteral("preferences.ini")));
+    MainWindow window(state, preferences);
+    window.resize(900, 620);
+    window.show();
+    window.activateWindow();
+    QTRY_VERIFY(window.isActiveWindow());
+    const auto initialSize = window.size();
+
+    QTest::keyClick(&window, Qt::Key_F11);
+    QTRY_VERIFY(window.presentationMode_);
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!window.presentationMode_);
+    QVERIFY(window.presentationRestorePending_);
+    QTimer::singleShot(150, &window, [&window] { window.resize(1100, 700); });
+    QTest::qWait(600);
+    QCOMPARE(window.size(), initialSize);
+    QVERIFY(!window.presentationRestorePending_);
+
+    QTest::keyClick(&window, Qt::Key_F11);
+    QTRY_VERIFY(window.presentationMode_);
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!window.presentationMode_);
+    QVERIFY(window.presentationRestorePending_);
+    QTest::keyClick(&window, Qt::Key_F11);
+    QTRY_VERIFY(window.presentationMode_);
+    QCOMPARE(window.presentationWindowSize_, initialSize);
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!window.presentationMode_);
+    QTRY_COMPARE(window.size(), initialSize);
+    QTRY_VERIFY(!window.presentationRestorePending_);
 }
 
 void MainWindowTest::presentationModeRestoresMaximizedState() {

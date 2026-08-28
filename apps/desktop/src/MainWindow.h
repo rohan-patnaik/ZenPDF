@@ -14,9 +14,12 @@ class LocalState;
 class Preferences;
 class QDragEnterEvent;
 class QDropEvent;
+class QEvent;
 class QMenu;
+class QResizeEvent;
 class QShortcut;
 class QTabWidget;
+class QTimer;
 class QUndoGroup;
 struct QpdfResult;
 class MainWindowTest;
@@ -32,9 +35,11 @@ public:
     void openFiles(const QStringList& paths);
 
 protected:
+    void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     friend class MainWindowTest;
@@ -59,7 +64,8 @@ private:
         const QpdfResult& result,
         const QString& failureTitle);
     void togglePresentationMode();
-    void restorePresentationWindowSize();
+    void restorePresentationWindowState();
+    void settlePresentationWindowState();
     [[nodiscard]] DocumentWidget* currentDocument() const;
     [[nodiscard]] QString chooseOutputPath(const QString& suggestedName) const;
 
@@ -70,9 +76,11 @@ private:
     bool presentationMode_ = false;
     QSize presentationWindowSize_;
     bool presentationWasMaximized_ = false;
+    bool presentationRestorePending_ = false;
     QUndoGroup* undoGroup_;
     QShortcut* presentationShortcut_;
     QShortcut* exitPresentationShortcut_;
+    QTimer* presentationRestoreTimer_;
     QTabWidget* tabs_;
     QMenu* recentMenu_;
     QMenu* organizeMenu_;

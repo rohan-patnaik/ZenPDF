@@ -23,6 +23,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QProgressDialog>
+#include <QResizeEvent>
 #include <QShortcut>
 #include <QStatusBar>
 #include <QTabBar>
@@ -80,6 +81,7 @@ MainWindow::MainWindow(LocalState& localState, Preferences& preferences, QWidget
       undoGroup_(new QUndoGroup(this)),
       presentationShortcut_(new QShortcut(QKeySequence(Qt::Key_F11), this)),
       exitPresentationShortcut_(new QShortcut(QKeySequence(Qt::Key_Escape), this)),
+      presentationRestoreTimer_(new QTimer(this)),
       tabs_(new QTabWidget(this)),
       recentMenu_(nullptr),
       organizeMenu_(nullptr) {
@@ -99,6 +101,9 @@ MainWindow::MainWindow(LocalState& localState, Preferences& preferences, QWidget
             togglePresentationMode();
         }
     });
+    presentationRestoreTimer_->setInterval(250);
+    presentationRestoreTimer_->setSingleShot(true);
+    connect(presentationRestoreTimer_, &QTimer::timeout, this, &MainWindow::settlePresentationWindowState);
 
     connect(tabs_, &QTabWidget::tabCloseRequested, this, &MainWindow::closeTab);
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) {
@@ -603,28 +608,66 @@ void MainWindow::togglePresentationMode() {
     presentationMode_ = !presentationMode_;
     exitPresentationShortcut_->setEnabled(presentationMode_);
     if (!presentationMode_) {
+        presentationRestorePending_ = true;
         showNormal();
         menuBar()->show();
         if (presentationWasMaximized_) {
             showMaximized();
-        } else if (presentationWindowSize_.isValid()) {
-            // Let the compositor finish the fullscreen-to-windowed configure before
-            // restoring the client size; an earlier resize is superseded on Wayland.
-            QTimer::singleShot(100, this, &MainWindow::restorePresentationWindowSize);
         }
+        QTimer::singleShot(0, this, &MainWindow::restorePresentationWindowState);
     } else {
-        presentationWindowSize_ = size();
-        presentationWasMaximized_ = isMaximized();
+        presentationRestoreTimer_->stop();
+        if (!presentationRestorePending_) {
+            presentationWindowSize_ = size();
+            presentationWasMaximized_ = isMaximized();
+        }
         menuBar()->hide();
         showFullScreen();
     }
 }
 
-void MainWindow::restorePresentationWindowSize() {
-    if (presentationMode_ || !presentationWindowSize_.isValid()) {
+void MainWindow::restorePresentationWindowState() {
+    if (presentationMode_ || !presentationRestorePending_) {
         return;
     }
-    resize(presentationWindowSize_);
+    if (presentationWasMaximized_) {
+        if (!isMaximized()) {
+            showMaximized();
+        }
+    } else if (presentationWindowSize_.isValid() && !isFullScreen() && !isMaximized() &&
+               size() != presentationWindowSize_) {
+        resize(presentationWindowSize_);
+    }
+    presentationRestoreTimer_->start();
+}
+
+void MainWindow::settlePresentationWindowState() {
+    if (presentationMode_ || !presentationRestorePending_) {
+        return;
+    }
+    const bool restored = presentationWasMaximized_
+                              ? isMaximized()
+                              : presentationWindowSize_.isValid() && !isFullScreen() &&
+                                    !isMaximized() && size() == presentationWindowSize_;
+    if (restored) {
+        presentationRestorePending_ = false;
+        return;
+    }
+    restorePresentationWindowState();
+}
+
+void MainWindow::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    if (presentationRestorePending_ && !presentationMode_ && event->type() == QEvent::WindowStateChange) {
+        QTimer::singleShot(0, this, &MainWindow::restorePresentationWindowState);
+    }
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    if (presentationRestorePending_ && !presentationMode_) {
+        QTimer::singleShot(0, this, &MainWindow::restorePresentationWindowState);
+    }
 }
 
 DocumentWidget* MainWindow::currentDocument() const {
