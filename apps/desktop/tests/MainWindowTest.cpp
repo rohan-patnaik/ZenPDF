@@ -463,8 +463,8 @@ void MainWindowTest::presentationModeSurvivesDelayedConfigureAndRapidReentry() {
     QTest::keyClick(&window, Qt::Key_Escape);
     QTRY_VERIFY(!window.presentationMode_);
     QVERIFY(window.presentationRestorePending_);
-    QTimer::singleShot(150, &window, [&window] { window.resize(1100, 700); });
-    QTest::qWait(600);
+    QTimer::singleShot(400, &window, [&window] { window.resize(1100, 700); });
+    QTest::qWait(2200);
     QCOMPARE(window.size(), initialSize);
     QVERIFY(!window.presentationRestorePending_);
 
@@ -480,6 +480,19 @@ void MainWindowTest::presentationModeSurvivesDelayedConfigureAndRapidReentry() {
     QTRY_VERIFY(!window.presentationMode_);
     QTRY_COMPARE(window.size(), initialSize);
     QTRY_VERIFY(!window.presentationRestorePending_);
+
+    QTest::keyClick(&window, Qt::Key_F11);
+    QTRY_VERIFY(window.presentationMode_);
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!window.presentationMode_);
+    QTimer rejectedConfigure;
+    rejectedConfigure.setInterval(25);
+    connect(&rejectedConfigure, &QTimer::timeout, &window, [&window] { window.resize(1100, 700); });
+    rejectedConfigure.start();
+    QTest::qWait(2200);
+    rejectedConfigure.stop();
+    QVERIFY(!window.presentationRestorePending_);
+    QVERIFY(!window.presentationRestoreTimer_->isActive());
 }
 
 void MainWindowTest::presentationModeRestoresMaximizedState() {

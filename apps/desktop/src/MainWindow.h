@@ -77,6 +77,7 @@ private:
     QSize presentationWindowSize_;
     bool presentationWasMaximized_ = false;
     bool presentationRestorePending_ = false;
+    int presentationRestoreChecks_ = 0;
     QUndoGroup* undoGroup_;
     QShortcut* presentationShortcut_;
     QShortcut* exitPresentationShortcut_;

@@ -10,6 +10,9 @@ evidence so it can preserve the user's foreground continuously:
 - `MainWindowTest::presentationModeExitsWithEscape` sends real Qt F11 and Escape key
   events to an active offscreen window. It requires fullscreen entry, hidden menu
   chrome, F11 exit, Escape exit, and restored windowed chrome and dimensions.
+  Companion regressions inject a configure after the former 250 ms settling point,
+  exercise rapid re-entry, preserve maximized state, and require a permanently
+  rejected target to stop its bounded eight-check restoration guard.
 - `scripts/acceptance/l021_presentation_acceptance.py` launches only inside a private
   1280x720 headless Weston compositor. It opens a deterministic two-page PDF,
   validates it independently with qpdf and Poppler, invokes the installed

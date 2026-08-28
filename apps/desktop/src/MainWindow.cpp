@@ -37,6 +37,7 @@
 
 namespace {
 constexpr qint64 kMaximumDocumentBytes = 2LL * 1024 * 1024 * 1024;
+constexpr int kPresentationRestoreChecks = 8;
 
 void clearSensitiveString(QString& value) {
     value.fill(QChar{u'\0'});
@@ -609,6 +610,7 @@ void MainWindow::togglePresentationMode() {
     exitPresentationShortcut_->setEnabled(presentationMode_);
     if (!presentationMode_) {
         presentationRestorePending_ = true;
+        presentationRestoreChecks_ = 0;
         showNormal();
         menuBar()->show();
         if (presentationWasMaximized_) {
@@ -638,18 +640,17 @@ void MainWindow::restorePresentationWindowState() {
                size() != presentationWindowSize_) {
         resize(presentationWindowSize_);
     }
-    presentationRestoreTimer_->start();
+    if (!presentationRestoreTimer_->isActive()) {
+        presentationRestoreTimer_->start();
+    }
 }
 
 void MainWindow::settlePresentationWindowState() {
     if (presentationMode_ || !presentationRestorePending_) {
         return;
     }
-    const bool restored = presentationWasMaximized_
-                              ? isMaximized()
-                              : presentationWindowSize_.isValid() && !isFullScreen() &&
-                                    !isMaximized() && size() == presentationWindowSize_;
-    if (restored) {
+    ++presentationRestoreChecks_;
+    if (presentationRestoreChecks_ >= kPresentationRestoreChecks) {
         presentationRestorePending_ = false;
         return;
     }
