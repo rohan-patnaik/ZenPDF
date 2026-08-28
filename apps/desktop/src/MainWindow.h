@@ -3,6 +3,7 @@
 #include "DesktopJobScheduler.h"
 
 #include <QMainWindow>
+#include <QSize>
 #include <QStringList>
 
 #include <atomic>
@@ -58,6 +59,7 @@ private:
         const QpdfResult& result,
         const QString& failureTitle);
     void togglePresentationMode();
+    void restorePresentationWindowSize();
     [[nodiscard]] DocumentWidget* currentDocument() const;
     [[nodiscard]] QString chooseOutputPath(const QString& suggestedName) const;
 
@@ -66,6 +68,8 @@ private:
     DesktopJobScheduler jobScheduler_;
     bool organizerJobActive_ = false;
     bool presentationMode_ = false;
+    QSize presentationWindowSize_;
+    bool presentationWasMaximized_ = false;
     QUndoGroup* undoGroup_;
     QShortcut* presentationShortcut_;
     QShortcut* exitPresentationShortcut_;

@@ -605,10 +605,26 @@ void MainWindow::togglePresentationMode() {
     if (!presentationMode_) {
         showNormal();
         menuBar()->show();
+        if (presentationWasMaximized_) {
+            showMaximized();
+        } else if (presentationWindowSize_.isValid()) {
+            // Let the compositor finish the fullscreen-to-windowed configure before
+            // restoring the client size; an earlier resize is superseded on Wayland.
+            QTimer::singleShot(100, this, &MainWindow::restorePresentationWindowSize);
+        }
     } else {
+        presentationWindowSize_ = size();
+        presentationWasMaximized_ = isMaximized();
         menuBar()->hide();
         showFullScreen();
     }
+}
+
+void MainWindow::restorePresentationWindowSize() {
+    if (presentationMode_ || !presentationWindowSize_.isValid()) {
+        return;
+    }
+    resize(presentationWindowSize_);
 }
 
 DocumentWidget* MainWindow::currentDocument() const {

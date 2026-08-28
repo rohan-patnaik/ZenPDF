@@ -49,6 +49,7 @@ private slots:
     void preferenceSaveFailureRequiresExplicitDiscard();
     void preferenceSaveFailureExposesSemanticActions();
     void presentationModeExitsWithEscape();
+    void presentationModeRestoresMaximizedState();
     void organizerRunsThroughSchedulerAndOpensCleanTab();
     void organizerCancellationUsesSchedulerToken();
     void organizerRejectsReentrantRun();
@@ -413,23 +414,54 @@ void MainWindowTest::presentationModeExitsWithEscape() {
     QVERIFY(state.initialize());
     Preferences preferences(directory.filePath(QStringLiteral("preferences.ini")));
     MainWindow window(state, preferences);
+    window.resize(900, 620);
     window.show();
+    window.activateWindow();
+    QTRY_VERIFY(window.isActiveWindow());
+    QTRY_COMPARE(window.size(), QSize(900, 620));
+    const auto initialSize = window.size();
     auto* presentationAction = window.findChild<QAction*>(QStringLiteral("presentationModeAction"));
     QVERIFY(presentationAction != nullptr);
     QCOMPARE(window.presentationShortcut_->context(), Qt::ApplicationShortcut);
 
-    QVERIFY(QMetaObject::invokeMethod(window.presentationShortcut_, "activated"));
-    QVERIFY(window.presentationMode_);
+    QTest::keyClick(&window, Qt::Key_F11);
+    QTRY_VERIFY(window.presentationMode_);
     QVERIFY(window.exitPresentationShortcut_->isEnabled());
-    QVERIFY(QMetaObject::invokeMethod(window.presentationShortcut_, "activated"));
-    QVERIFY(!window.presentationMode_);
+    QVERIFY(window.isFullScreen());
+    QVERIFY(!window.menuBar()->isVisible());
+    QTest::keyClick(&window, Qt::Key_F11);
+    QTRY_VERIFY(!window.presentationMode_);
     QVERIFY(!window.exitPresentationShortcut_->isEnabled());
+    QVERIFY(!window.isFullScreen());
+    QTRY_COMPARE(window.size(), initialSize);
 
-    QVERIFY(QMetaObject::invokeMethod(window.presentationShortcut_, "activated"));
-    QVERIFY(window.presentationMode_);
-    QVERIFY(QMetaObject::invokeMethod(window.exitPresentationShortcut_, "activated"));
-    QVERIFY(!window.presentationMode_);
+    QTest::keyClick(&window, Qt::Key_F11);
+    QTRY_VERIFY(window.presentationMode_);
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!window.presentationMode_);
     QVERIFY(!window.exitPresentationShortcut_->isEnabled());
+    QVERIFY(window.menuBar()->isVisible());
+    QTRY_COMPARE(window.size(), initialSize);
+}
+
+void MainWindowTest::presentationModeRestoresMaximizedState() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    LocalState state(directory.filePath(QStringLiteral("state.sqlite")));
+    QVERIFY(state.initialize());
+    Preferences preferences(directory.filePath(QStringLiteral("preferences.ini")));
+    MainWindow window(state, preferences);
+    window.showMaximized();
+    window.activateWindow();
+    QTRY_VERIFY(window.isActiveWindow());
+    QTRY_VERIFY(window.isMaximized());
+
+    QTest::keyClick(&window, Qt::Key_F11);
+    QTRY_VERIFY(window.presentationMode_);
+    QVERIFY(window.isFullScreen());
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!window.presentationMode_);
+    QTRY_VERIFY(window.isMaximized());
     QVERIFY(window.menuBar()->isVisible());
 }
 

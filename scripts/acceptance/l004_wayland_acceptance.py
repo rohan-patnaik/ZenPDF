@@ -50,26 +50,29 @@ class ManagedProcess:
 
 
 class NestedWayland:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, debug: bool = False) -> None:
         self.runtime = root / "nested-runtime"
         self.runtime.mkdir(mode=0o700)
         self.socket = "wayland-zenpdf-l004"
         self.log = root / "weston.log"
         environment = os.environ.copy()
         environment["XDG_RUNTIME_DIR"] = str(self.runtime)
+        arguments = [
+            "/usr/bin/weston",
+            "--backend=headless",
+            "--renderer=pixman",
+            f"--width={NESTED_SIZE[0]}",
+            f"--height={NESTED_SIZE[1]}",
+            "--fake-seat",
+            f"--socket={self.socket}",
+            "--idle-time=0",
+            "--no-config",
+            f"--log={self.log}",
+        ]
+        if debug:
+            arguments.append("--debug")
         self.process = subprocess.Popen(
-            [
-                "/usr/bin/weston",
-                "--backend=headless",
-                "--renderer=pixman",
-                f"--width={NESTED_SIZE[0]}",
-                f"--height={NESTED_SIZE[1]}",
-                "--fake-seat",
-                f"--socket={self.socket}",
-                "--idle-time=0",
-                "--no-config",
-                f"--log={self.log}",
-            ],
+            arguments,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -363,12 +366,13 @@ def launch_nested(
     case_root: Path,
     capture_name: str,
     nested: NestedWayland,
+    arguments: tuple[str, ...] = (),
 ) -> tuple[subprocess.Popen[bytes], Any]:
     capture_path = case_root / capture_name
     capture = capture_path.open("wb")
     os.chmod(capture_path, 0o600)
     process = subprocess.Popen(
-        [str(executable)],
+        [str(executable), *arguments],
         stdin=subprocess.DEVNULL,
         stdout=capture,
         stderr=subprocess.STDOUT,
