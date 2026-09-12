@@ -2,6 +2,16 @@
 
 ZenPDF is an open-source PDF toolkit. The existing product is a Next.js web app with a Convex backend and Python worker; a private, local-first native desktop workspace for Omarchy Quattro is now being developed in the same repository.
 
+## At a glance
+
+- A private desktop workspace for documents you deliberately select—no cloud upload is part of the Omarchy workflow.
+- A broad PDF toolkit: merge, split, convert, edit, sign, protect, OCR, compare, redact, crop, and more.
+- The Omarchy plugin is a thin launcher for the native desktop app; the desktop product is under active alpha development.
+
+## Install on Omarchy
+
+Build and install the exact native Arch package using the [Omarchy plugin instructions](#omarchy-plugin), then enable the launcher with the command in that section.
+
 ## Live app
 - https://thezenpdf.vercel.app
 
@@ -9,8 +19,7 @@ ZenPDF is an open-source PDF toolkit. The existing product is a Next.js web app 
 
 ![ZenPDF homepage](docs/images/homepage-preview.png)
 
-The root `preview.png` is the original monochrome marketplace mark for the
-native plugin listing.
+The root `preview.png` is the marketplace cover for the native plugin listing.
 
 ## Tool scope (27)
 - Merge PDF, Split PDF, Compress PDF
